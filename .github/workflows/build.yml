@@ -1,0 +1,59 @@
+name: Build Offline Rust-Glass Music APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973"
+      - name: Install Rust and arm64 Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Cache Cargo and Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-core/target
+            ~/.gradle/caches
+          key: ${{ runner.os }}-rustglass-${{ hashFiles('**/Cargo.toml', '**/*.gradle*') }}
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+      - name: Compile and strip Rust audio core
+        working-directory: rust-core
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.0.12077973"
+          mkdir -p ../android-app/app/src/main/jniLibs/arm64-v8a
+          cargo ndk -t arm64-v8a -o ../android-app/app/src/main/jniLibs build --release
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+            ../android-app/app/src/main/jniLibs/arm64-v8a/librust_music_core.so
+      - name: Generate Gradle wrapper and build APK
+        working-directory: android-app
+        run: |
+          gradle wrapper --gradle-version 8.9
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Upload offline APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustGlass-Music-arm64-offline
+          path: android-app/app/build/outputs/apk/debug/*.apk
